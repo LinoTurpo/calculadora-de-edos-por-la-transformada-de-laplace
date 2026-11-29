@@ -1,1 +1,2 @@
 # calculadora-de-edos-por-la-transformada-de-laplace
+[Uploading Calculadora_semianalítica_de_EDO_lineales_con_coeficientes_y_forzamiento_constantes_mediante_Transformada_de_Laplace.pdf…]()
