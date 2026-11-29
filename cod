@@ -1,0 +1,169 @@
+// =====================================================================
+// Resolucion de EDO lineal de orden n (1 a 5) con forzamiento constante:
+//   a_n y^(n) + ... + a_1 y' + a_0 y = A
+//   con condiciones iniciales y(0), y'(0), ..., y^(n-1)(0)
+// =====================================================================
+#include <cmath>
+#include <complex>
+#include <iostream>
+
+using namespace std;
+
+// Alias para trabajar comodamente con numeros complejos en C++
+using Complejo = complex<double>;
+
+const int NMAX = 5;
+const double PI = 3.14159265358979323846;
+
+// 1. Evalua un polinomio c[0] + c[1]*s + ... + c[grado]*s^grado (Metodo de Horner)
+Complejo evalPoli(const double c[], int grado, Complejo s) {
+    Complejo resultado = c[grado];
+    for (int k = grado - 1; k >= 0; --k) {
+        resultado = resultado * s + c[k];
+    }
+    return resultado;
+}
+
+// 2. Encuentra las raices del polinomio caracteristico P(s) usando Durand-Kerner
+bool calcularRaices(int n, const double a[], Complejo raices[]) {
+    double c[NMAX + 1];
+    for (int k = 0; k <= n; ++k) {
+        c[k] = a[k] / a[n]; // Convertimos el polinomio a monico (coeficiente principal = 1)
+    }
+
+    // Estimamos un radio inicial para repartir las aproximaciones en el plano complejo
+    double radio = 1.0;
+    for (int k = 0; k < n; ++k) {
+        double r = pow(fabs(c[k]), 1.0 / (n - k));
+        if (r > radio) radio = r;
+    }
+
+    for (int k = 0; k < n; ++k) {
+        double angulo = 2.0 * PI * k / n + 0.4;
+        raices[k] = Complejo(radio * cos(angulo), radio * sin(angulo));
+    }
+
+    // Iteramos hasta que las raices converjan a su valor exacto
+    for (int iter = 0; iter < 10000; ++iter) {
+        bool convergio = true;
+        for (int i = 0; i < n; ++i) {
+            Complejo producto(1.0, 0.0);
+            for (int j = 0; j < n; ++j) {
+                if (j != i) producto *= (raices[i] - raices[j]);
+            }
+            Complejo paso = evalPoli(c, n, raices[i]) / producto;
+            raices[i] -= paso;
+
+            if (abs(paso) > 1e-12 * (1.0 + abs(raices[i]))) {
+                convergio = false;
+            }
+        }
+        if (convergio) return true;
+    }
+    return false;
+}
+
+// 3. Calcula Q(s): el polinomio generado por las condiciones iniciales en Laplace
+Complejo calcularQ(int n, const double a[], const double y0[], Complejo s) {
+    Complejo potencias[NMAX + 1];
+    potencias[0] = Complejo(1.0, 0.0);
+    for (int k = 1; k <= n; ++k) {
+        potencias[k] = potencias[k - 1] * s;
+    }
+
+    Complejo Q(0.0, 0.0);
+    for (int k = 1; k <= n; ++k) {
+        for (int j = 0; j < k; ++j) {
+            Q += (a[k] * y0[j]) * potencias[k - 1 - j];
+        }
+    }
+    return Q;
+}
+
+int main() {
+    int n;
+    double a[NMAX + 1] = {0.0}; // Coeficientes de la EDO
+    double y0[NMAX] = {0.0};    // Condiciones iniciales
+    double A;                   // Valor constante del forzamiento f(t) = A
+
+    // --- LECTURA DE DATOS ---
+    cout << "Orden de la EDO (1 a " << NMAX << "): ";
+    if (!(cin >> n) || n < 1 || n > NMAX) {
+        cerr << "Error: orden invalido.\n";
+        return 1;
+    }
+
+    cout << "Coeficientes a_0 a_1 ... a_n: ";
+    for (int k = 0; k <= n; ++k) cin >> a[k];
+
+    if (fabs(a[n]) < 1e-12 || fabs(a[0]) < 1e-12) {
+        cerr << "Error: a_0 y a_n deben ser distintos de cero.\n";
+        return 1;
+    }
+
+    cout << "Condiciones iniciales y(0) y'(0) ... y^(n-1)(0): ";
+    for (int j = 0; j < n; ++j) cin >> y0[j];
+
+    cout << "Forzamiento constante A (f(t) = A): ";
+    cin >> A;
+
+    // --- CALCULO DE POLOS Y RESIDUOS ---
+    Complejo raices[NMAX];
+    if (!calcularRaices(n, a, raices)) {
+        cerr << "Error: no convergio el calculo de raices.\n";
+        return 1;
+    }
+
+    // Verificamos que no haya raices repetidas
+    for (int i = 0; i < n; ++i) {
+        for (int j = i + 1; j < n; ++j) {
+            if (abs(raices[i] - raices[j]) < 1e-6) {
+                cerr << "Error: existen raices repetidas.\n";
+                return 1;
+            }
+        }
+    }
+
+    // Calculamos el residuo total R_i = [Q(s_i) + A/s_i] / P'(s_i) para cada polo s_i
+    Complejo residuos[NMAX];
+    for (int i = 0; i < n; ++i) {
+        Complejo pPrima(a[n], 0.0);
+        for (int j = 0; j < n; ++j) {
+            if (j != i) pPrima *= (raices[i] - raices[j]);
+        }
+        Complejo F_si = Complejo(A, 0.0) / raices[i]; // Transformada L{A} = A/s evaluada en s_i
+        residuos[i] = (calcularQ(n, a, y0, raices[i]) + F_si) / pPrima;
+    }
+
+    // --- IMPRESION DE LA SOLUCION y(t) ---
+    cout << fixed;
+    cout.precision(4);
+    cout << "\ny(t) = ";
+
+    bool primero = true;
+    for (int i = 0; i < n; ++i) {
+        double re = raices[i].real();
+        double im = raices[i].imag();
+        Complejo R = residuos[i];
+
+        if (fabs(im) < 1e-7) {
+            // Polo real -> aporta un termino exponencial puro
+            cout << (primero ? "" : " + ") << "(" << R.real() << ")exp(" << re << " t)";
+            primero = false;
+        } else if (im > 0) {
+            // Par de polos complejos conjugados -> aporta exponencial con coseno y seno
+            cout << (primero ? "" : " + ") << "exp(" << re << " t)[("
+                 << 2.0 * R.real() << ")cos(" << im << " t) + ("
+                 << -2.0 * R.imag() << ")sin(" << im << " t)]";
+            primero = false;
+        }
+    }
+
+    // Termino constante proveniente del forzamiento f(t) = A (residuo en s = 0)
+    if (fabs(A) > 1e-12) {
+        cout << (primero ? "" : " + ") << "(" << (A / a[0]) << ")";
+    }
+    cout << "\n";
+
+    return 0;
+}
