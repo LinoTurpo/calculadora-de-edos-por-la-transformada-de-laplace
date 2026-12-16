@@ -1,0 +1,431 @@
+
+#include <iostream>
+#include <cmath>
+using namespace std;
+
+const int NMAX = 5;
+const int MAX_HIST = 20;
+const double PI = 3.14159265358979323846;
+
+// ---------------------------------------------------------
+// CLASE 1: Numero Complejo
+// ---------------------------------------------------------
+class Complejo {
+private:
+    double re;
+    double im;
+
+public:
+    Complejo(double r = 0, double i = 0) {
+        this->re = r;
+        this->im = i;
+    }
+
+    double getRe() { return re; }
+    double getIm() { return im; }
+
+    double modulo() {
+        return sqrt(re * re + im * im);
+    }
+
+    Complejo operator+(Complejo v) {
+        return Complejo(re + v.re, im + v.im);
+    }
+
+    Complejo operator-(Complejo v) {
+        return Complejo(re - v.re, im - v.im);
+    }
+
+    Complejo operator*(Complejo v) {
+        return Complejo(re * v.re - im * v.im, re * v.im + im * v.re);
+    }
+
+    Complejo operator*(double k) {
+        return Complejo(re * k, im * k);
+    }
+
+    Complejo operator/(Complejo v) {
+        double d = v.re * v.re + v.im * v.im;
+        return Complejo((re * v.re + im * v.im) / d, (im * v.re - re * v.im) / d);
+    }
+};
+
+// ---------------------------------------------------------
+// CLASE 2: Polinomio caracteristico P(s)
+// ---------------------------------------------------------
+class Polinomio {
+private:
+    int grado;
+    double coef[NMAX + 1];
+
+public:
+    Polinomio() {
+        this->grado = 0;
+        for (int i = 0; i <= NMAX; i++) this->coef[i] = 0;
+    }
+
+    Polinomio(int g, double c[]) {
+        this->grado = g;
+        for (int i = 0; i <= NMAX; i++) {
+            if (i <= g) this->coef[i] = c[i];
+            else this->coef[i] = 0;
+        }
+    }
+
+    int getGrado() { return grado; }
+    double getCoef(int k) { return coef[k]; }
+
+    // Evalua P(s) con el metodo de Horner
+    Complejo evaluar(Complejo s) {
+        Complejo res(coef[grado], 0);
+        for (int k = grado - 1; k >= 0; k--) {
+            res = res * s + Complejo(coef[k], 0);
+        }
+        return res;
+    }
+
+    // Halla las raices con Durand-Kerner
+    bool calcularRaices(Complejo raices[]) {
+        double c[NMAX + 1];
+        for (int k = 0; k <= grado; k++) {
+            c[k] = coef[k] / coef[grado];
+        }
+        Polinomio monico(grado, c);
+
+        // Radio inicial para las aproximaciones
+        double radio = 1.0;
+        for (int k = 0; k < grado; k++) {
+            double r = pow(fabs(c[k]), 1.0 / (grado - k));
+            if (r > radio) radio = r;
+        }
+
+        // Valores iniciales repartidos en un circulo
+        for (int k = 0; k < grado; k++) {
+            double ang = 2.0 * PI * k / grado + 0.4;
+            raices[k] = Complejo(radio * cos(ang), radio * sin(ang));
+        }
+
+        // Iteraciones de Durand-Kerner
+        for (int iter = 0; iter < 10000; iter++) {
+            bool listo = true;
+            for (int i = 0; i < grado; i++) {
+                Complejo prod(1, 0);
+                for (int j = 0; j < grado; j++) {
+                    if (j != i) prod = prod * (raices[i] - raices[j]);
+                }
+                Complejo paso = monico.evaluar(raices[i]) / prod;
+                raices[i] = raices[i] - paso;
+
+                if (paso.modulo() > 1e-12 * (1.0 + raices[i].modulo())) {
+                    listo = false;
+                }
+            }
+            if (listo) return true;
+        }
+        return false;
+    }
+};
+
+// ---------------------------------------------------------
+// CLASE 3: Solucionador de la EDO por Laplace
+// ---------------------------------------------------------
+class SolucionadorEDO {
+private:
+    int orden;
+    Polinomio caracteristico;
+    double y0[NMAX];
+    double A;
+    Complejo raices[NMAX];
+    Complejo residuos[NMAX];
+    bool resuelta;
+
+    // Polinomio Q(s) de las condiciones iniciales
+    Complejo calcularQ(Complejo s) {
+        Complejo pot[NMAX + 1];
+        pot[0] = Complejo(1, 0);
+        for (int k = 1; k <= orden; k++) {
+            pot[k] = pot[k - 1] * s;
+        }
+
+        Complejo Q(0, 0);
+        for (int k = 1; k <= orden; k++) {
+            for (int j = 0; j < k; j++) {
+                double factor = caracteristico.getCoef(k) * y0[j];
+                Q = Q + pot[k - 1 - j] * factor;
+            }
+        }
+        return Q;
+    }
+
+    bool tieneRaicesRepetidas() {
+        for (int i = 0; i < orden; i++) {
+            for (int j = i + 1; j < orden; j++) {
+                if ((raices[i] - raices[j]).modulo() < 1e-6) return true;
+            }
+        }
+        return false;
+    }
+
+public:
+    SolucionadorEDO() {
+        this->orden = 0;
+        this->A = 0;
+        this->resuelta = false;
+        for (int i = 0; i < NMAX; i++) this->y0[i] = 0;
+    }
+
+    SolucionadorEDO(int n, double a[], double condIni[], double forzamiento) {
+        this->orden = n;
+        this->caracteristico = Polinomio(n, a);
+        this->A = forzamiento;
+        this->resuelta = false;
+        for (int i = 0; i < NMAX; i++) {
+            if (i < n) this->y0[i] = condIni[i];
+            else this->y0[i] = 0;
+        }
+    }
+
+    bool resolver() {
+        if (!caracteristico.calcularRaices(raices)) {
+            cout << "Error: no convergio el calculo de raices.\n";
+            return false;
+        }
+        if (tieneRaicesRepetidas()) {
+            cout << "Error: la ecuacion tiene raices repetidas.\n";
+            return false;
+        }
+
+        // Calculo de residuos: R_i = [Q(s_i) + A/s_i] / P'(s_i)
+        double an = caracteristico.getCoef(orden);
+        for (int i = 0; i < orden; i++) {
+            Complejo pPrima(an, 0);
+            for (int j = 0; j < orden; j++) {
+                if (j != i) pPrima = pPrima * (raices[i] - raices[j]);
+            }
+            Complejo F_si = Complejo(A, 0) / raices[i];
+            residuos[i] = (calcularQ(raices[i]) + F_si) / pPrima;
+        }
+        resuelta = true;
+        return true;
+    }
+
+    double evaluarEnTiempo(double t) {
+        double suma = 0;
+        for (int i = 0; i < orden; i++) {
+            double re = raices[i].getRe();
+            double im = raices[i].getIm();
+
+            if (fabs(im) < 1e-7) {
+                suma += residuos[i].getRe() * exp(re * t);
+            } else if (im > 0) {
+                suma += exp(re * t) * (2 * residuos[i].getRe() * cos(im * t)
+                                     - 2 * residuos[i].getIm() * sin(im * t));
+            }
+        }
+        if (fabs(A) > 1e-12) {
+            suma += A / caracteristico.getCoef(0);
+        }
+        return suma;
+    }
+
+    void imprimirSolucion() {
+        cout << fixed;
+        cout.precision(4);
+        cout << "y(t) = ";
+
+        bool primero = true;
+        for (int i = 0; i < orden; i++) {
+            double re = raices[i].getRe();
+            double im = raices[i].getIm();
+
+            if (fabs(im) < 1e-7) {
+                if (!primero) cout << " + ";
+                cout << "(" << residuos[i].getRe() << ")exp(" << re << " t)";
+                primero = false;
+            } else if (im > 0) {
+                if (!primero) cout << " + ";
+                cout << "exp(" << re << " t)[(" << 2 * residuos[i].getRe()
+                     << ")cos(" << im << " t) + (" << -2 * residuos[i].getIm()
+                     << ")sin(" << im << " t)]";
+                primero = false;
+            }
+        }
+
+        if (fabs(A) > 1e-12) {
+            if (!primero) cout << " + ";
+            cout << "(" << A / caracteristico.getCoef(0) << ")";
+        }
+        cout << "\n";
+    }
+};
+
+// ---------------------------------------------------------
+// FUNCIONES DE APOYO PARA EL MENU
+// ---------------------------------------------------------
+void limpiarEntrada() {
+    cin.clear();                                    //clear es un metodo que viene de ios
+    cin.ignore(1000, '\n');                         //ignore es un metodo que viene de istream
+}
+
+void nuevaEDO(SolucionadorEDO historial[], int &total) {
+    int n;
+    double a[NMAX + 1], y0[NMAX], A;
+
+    cout << "\nOrden de la EDO (1 a 5): ";
+    while (!(cin >> n) || n < 1 || n > NMAX) {
+        cout << "Orden invalido. Ingrese un numero del 1 al 5: ";
+        limpiarEntrada();
+    }
+
+    cout << "Coeficientes (a_0 hasta a_" << n << "):\n";
+    for (int k = 0; k <= n; k++) {
+        cout << "  a_" << k << ": ";
+        while (!(cin >> a[k]) || ((k == 0 || k == n) && fabs(a[k]) < 1e-12)) {
+            cout << "  Valor invalido (a_0 y a_n no pueden ser 0). Reingrese: ";
+            limpiarEntrada();
+        }
+    }
+
+    cout << "Condiciones iniciales:\n";
+    for (int j = 0; j < n; j++) {
+        cout << "  y^(" << j << ")(0): ";
+        while (!(cin >> y0[j])) {
+            cout << "  Valor invalido. Reingrese: ";
+            limpiarEntrada();
+        }
+    }
+
+    cout << "Forzamiento constante A: ";
+    while (!(cin >> A)) {
+        cout << "Valor invalido. Reingrese: ";
+        limpiarEntrada();
+    }
+
+    SolucionadorEDO edo(n, a, y0, A);
+    if (edo.resolver()) {
+        cout << "\nSolucion encontrada:\n";
+        edo.imprimirSolucion();
+        if (total < MAX_HIST) {
+            historial[total] = edo;
+            total++;
+            cout << "Guardada en el historial con ID #" << total << "\n";
+        }
+    }
+}
+
+void submenuHistorial(SolucionadorEDO historial[], int &total) {
+    int op = 0;
+    while (op != 4) {
+        cout << "\n--- HISTORIAL (" << total << " guardadas) ---\n";
+        cout << "1. Ver todas las soluciones\n";
+        cout << "2. Evaluar y(t) en un tiempo t\n";
+        cout << "3. Eliminar una EDO por ID\n";
+        cout << "4. Volver al menu principal\n";
+        cout << "Opcion: ";
+
+        if (!(cin >> op)) {
+            cout << "Opcion invalida.\n";
+            limpiarEntrada();
+            continue;
+        }
+
+        if (op == 1) {
+            if (total == 0) cout << "Historial vacio.\n";
+            for (int i = 0; i < total; i++) {
+                cout << "ID #" << i + 1 << " -> ";
+                historial[i].imprimirSolucion();
+            }
+        } else if (op == 2) {
+            if (total == 0) { cout << "Historial vacio.\n"; continue; }
+            int id;
+            double t;
+            cout << "ID (1 a " << total << "): ";
+            if (!(cin >> id) || id < 1 || id > total) {
+                cout << "ID no existe.\n"; limpiarEntrada(); continue;
+            }
+            cout << "Valor de t: ";
+            if (!(cin >> t)) {
+                cout << "Valor invalido.\n"; limpiarEntrada(); continue;
+            }
+            cout << "y(" << t << ") = " << historial[id - 1].evaluarEnTiempo(t) << "\n";
+        } else if (op == 3) {
+            if (total == 0) { cout << "Historial vacio.\n"; continue; }
+            int id;
+            cout << "ID a eliminar (1 a " << total << "): ";
+            if (!(cin >> id) || id < 1 || id > total) {
+                cout << "ID no existe.\n"; limpiarEntrada(); continue;
+            }
+            for (int i = id - 1; i < total - 1; i++) {
+                historial[i] = historial[i + 1];
+            }
+            total--;
+            cout << "Eliminada correctamente.\n";
+        } else if (op != 4) {
+            cout << "Opcion invalida.\n";
+        }
+    }
+}
+
+void casosDePrueba() {
+    cout << "\n--- CASOS DE PRUEBA ---\n";
+
+    // Caso 1: y'' + 3y' + 2y = 6, y(0)=1, y'(0)=0
+    double a1[] = {2, 3, 1}, y1[] = {1, 0};
+    SolucionadorEDO p1(2, a1, y1, 6);
+    cout << "\nPrueba 1 (Raices reales): y'' + 3y' + 2y = 6\n";
+    if (p1.resolver()) {
+        p1.imprimirSolucion();
+        cout << "Comprobacion y(0) = " << p1.evaluarEnTiempo(0) << " (debe ser 1)\n";
+    }
+
+    // Caso 2: y'' + 2y' + 5y = 10, y(0)=0, y'(0)=0
+    double a2[] = {5, 2, 1}, y2[] = {0, 0};
+    SolucionadorEDO p2(2, a2, y2, 10);
+    cout << "\nPrueba 2 (Raices complejas): y'' + 2y' + 5y = 10\n";
+    if (p2.resolver()) {
+        p2.imprimirSolucion();
+        cout << "Comprobacion y(0) = " << p2.evaluarEnTiempo(0) << " (debe ser 0)\n";
+    }
+}
+
+// ---------------------------------------------------------
+// PROGRAMA PRINCIPAL
+// ---------------------------------------------------------
+int main() {
+    SolucionadorEDO historial[MAX_HIST];                                    //se crea un arreglo de objeto de clase solucionadorEDO para un maximo de 20 ecuaciones
+    int total = 0;                                                          //se incializa en cero apra que la variable no tome valores basuras
+    int opcion = 0;                                                         //se inicializa en cero para que no tome valores basuras
+
+    while(opcion != 4){                                                     //se repita siempre y cuando la variable entera opcion es diferente del unico valor entero 4
+        cout<<"\n=== CALCULADORA EDO POR LAPLACE ===\n";
+        cout<<"1. Resolver nueva EDO\n";
+        cout<<"2. Historial (ver, evaluar, eliminar)\n";
+        cout<<"3. Ejecutar casos de prueba\n";
+        cout<<"4. Salir\n";
+        cout<<"Opcion: ";
+        cin>>opcion;
+
+        //*************************
+        //al escrbir cin.fail() se esta llamando al metodo fail() que se hereda de la superclase ios y la razon por la que 
+        //se vio e hizo uso en archivos es por que fstream es una subclase de iostream
+        //nota: (cin es un objeto de la clase istream)
+        //*************************
+
+        if(cin.fail()){                                                     //detecta si en lugar de un valor entero, se escribe una cadena
+            cerr<<"error al momento de seleccionar una opcion del menu";    //se usa por convencion el cerr para imprimir mensajes de error
+            cout<<endl;
+            limpiarEntrada();                                               //en caso se haya digitado una cadena esta funcion limpia el buffer para evitar un ciclo infinito                               
+            continue;                                                       //si se ingresa una cadena o letra, esta por demas ejecutar el resto del cod del bucle por esa misma razon con continue me salto toda esa parte del cod y regresa al incio del bucle while
+        }
+
+        switch(opcion){
+            case 1:     nuevaEDO(historial, total);             break;
+            case 2:     submenuHistorial(historial, total);     break;
+            case 3:     casosDePrueba();                        break;
+            case 4:     cout<<"saliendo....\n";                 break;
+            default:    cout<<"opcion invalida\n";              break;      //esta parte se ejecuta cuando el usuario ingresa un valor entero pero no dentro de las opciones del menu
+        }
+    }
+
+    return 0;
+}
